@@ -15,7 +15,6 @@ from google.genai import errors as genai_errors
 from google.oauth2.service_account import Credentials
 from pydantic import BaseModel
 
-# Official publishers, gaming outlets, rumor/leak trackers & Google News RSS
 SOURCES = [
     {"name": "PlayStation Blog", "url": "https://blog.playstation.com/feed/", "tier": "official", "weight": 30},
     {"name": "Xbox Wire", "url": "https://news.xbox.com/en-us/feed/", "tier": "official", "weight": 30},
@@ -32,7 +31,6 @@ SOURCES = [
     {"name": "Google News Gaming", "url": "https://news.google.com/rss/search?q=PS5+OR+%22GTA+6%22+OR+%22PC+gaming%22+leak&hl=en-US&gl=US&ceid=US:en", "tier": "aggregator", "weight": 18},
 ]
 
-# Ordered from highest intelligence/reasoning down to fastest/lightest fallback
 MODEL_CASCADE = [
     {"provider": "gemini", "model": "gemini-4-hydrogen"},
     {"provider": "gemini", "model": "gemini-3.8-flash"},
@@ -44,7 +42,7 @@ MODEL_CASCADE = [
 ]
 
 DB_PATH = "gamepulse.db"
-TOP_N = 30
+TOP_N = 2
 RUMOR_KEYWORDS = ("rumor", "rumour", "leak", "leaked", "reportedly", "allegedly", "insider", "unconfirmed")
 HIGH_INTEREST_KEYWORDS = (
     "gta", "ps5", "playstation", "sony", "pc", "nvidia", "rtx",
@@ -282,41 +280,47 @@ def export_to_google_sheets(
             ws = sheet
             break
     if ws is None:
-        ws = sh.add_worksheet(title="Top Stories", rows=100, cols=8)
+        ws = sh.add_worksheet(title="Top Stories", rows=500, cols=9)
+
+    existing_values = ws.get_all_values()
+    rows_to_append = []
+
+    if not existing_values:
+        rows_to_append.append(
+            [
+                "Run Date",
+                "Rank",
+                "Credibility / Status",
+                "Score",
+                "Sources",
+                "Headline",
+                "Source URL",
+                "Hindi YT Short Script",
+                "Model Used",
+            ]
+        )
 
     run_date = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    headers = [
-        "Rank",
-        "Run Date",
-        "Credibility / Status",
-        "Score",
-        "Sources",
-        "Headline",
-        "Source URL",
-        f"Hindi YT Short Script ({model_used})",
-    ]
-
-    rows = [headers]
     for rank, story in enumerate(stories, start=1):
         ai_item = scripts_map.get(rank - 1)
         status = ai_item.verification_label if ai_item else story["status"]
         script = ai_item.hindi_short_script if ai_item else "Script generation skipped"
-        rows.append(
+        rows_to_append.append(
             [
-                rank,
                 run_date,
+                rank,
                 status,
                 story["score"],
                 ", ".join(story["sources"]),
                 story["title"],
                 story["url"],
                 script,
+                model_used,
             ]
         )
 
-    ws.clear()
-    ws.update(range_name="A1", values=rows)
-    print(f"Exported {len(stories)} stories with Hindi Short scripts to Google Sheets.")
+    ws.append_rows(rows_to_append, value_input_option="USER_ENTERED")
+    print(f"Appended {len(stories)} stories with Hindi Short scripts to Google Sheets.")
 
 
 def save_to_sqlite(conn: sqlite3.Connection, stories: list[dict], scripts_map: dict[int, StoryScriptItem]) -> None:
@@ -350,15 +354,15 @@ def write_summary(stories: list[dict], model_used: str) -> None:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary_path:
         return
-    top_5 = "\n".join(
+    picked = "\n".join(
         f"{i + 1}. **[{s['status']}]** {s['title']} (*{', '.join(s['sources'])}*)"
-        for i, s in enumerate(stories[:5])
+        for i, s in enumerate(stories)
     )
     md = (
         f"## GamePulse Run Complete\n"
-        f"- **Stories Exported to Google Sheets:** {len(stories)}\n"
+        f"- **Stories Added to Google Sheets:** {len(stories)}\n"
         f"- **Model Used:** `{model_used}`\n\n"
-        f"### Top 5 Ranked Stories\n{top_5}\n"
+        f"### Selected Top {len(stories)} Stories\n{picked}\n"
     )
     with open(summary_path, "a", encoding="utf-8") as f:
         f.write(md + "\n")
