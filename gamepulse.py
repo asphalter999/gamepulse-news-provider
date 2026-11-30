@@ -261,7 +261,11 @@ def generate_hindi_scripts(stories: list[dict]) -> tuple[dict[int, StoryScriptIt
 def export_to_google_sheets(
     stories: list[dict], scripts_map: dict[int, StoryScriptItem], model_used: str
 ) -> None:
-    sa_json = json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"])
+    raw_sa = os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"].strip()
+    sa_json = json.loads(raw_sa)
+    if "private_key" in sa_json and isinstance(sa_json["private_key"], str):
+        sa_json["private_key"] = sa_json["private_key"].replace("\\n", "\n")
+
     sheet_id = os.environ["GOOGLE_SHEET_ID"].strip()
 
     scopes = [
@@ -272,9 +276,12 @@ def export_to_google_sheets(
     gc = gspread.authorize(creds)
     sh = gc.open_by_key(sheet_id)
 
-    try:
-        ws = sh.worksheet("Top Stories")
-    except gspread.WorksheetNotFound:
+    ws = None
+    for sheet in sh.worksheets():
+        if sheet.title.strip().lower() == "top stories":
+            ws = sheet
+            break
+    if ws is None:
         ws = sh.add_worksheet(title="Top Stories", rows=100, cols=8)
 
     run_date = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
